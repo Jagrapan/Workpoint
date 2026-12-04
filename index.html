@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ลงเวลา">
+<title>ลงเวลากะ</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f5;--card:#fff;--text:#14181f;--mute:#667085;--line:#e4e7ec;--soft:#f6f7f9}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1014;--card:#181c22;--text:#eef0f3;--mute:#98a2b3;--line:#2b313a;--soft:#222730}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0 auto;max-width:480px;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 24px);font-family:-apple-system,sans-serif;background:var(--bg);color:var(--text)}
+header{background:linear-gradient(135deg,#0f4c81,#1677c8);color:#fff;border-radius:20px;padding:18px;margin-bottom:12px}
+#clock{font-size:52px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+#next{margin-top:10px;background:rgba(255,255,255,.16);border-radius:12px;padding:10px 12px;font-size:15px}
+section{background:var(--card);border-radius:20px;padding:16px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 12px}
+button,select,input[type=date]{font:inherit;font-size:16px;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid var(--line);background:var(--soft);color:var(--text)}
+button:active{transform:scale(.97);opacity:.85}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0}
+.row select,.row input[type=date]{flex:1;min-width:0}
+.big{flex:1;min-height:104px;font-size:22px;font-weight:700;color:#fff;border:0;border-radius:18px}
+#status{text-align:center;color:var(--mute);margin-top:8px;overflow-wrap:anywhere}
+#preview{width:100%;border-radius:14px;margin-top:10px}
+#share{width:100%;min-height:56px;background:#06c755;color:#fff;border:0;margin-top:10px;font-size:19px;font-weight:700}
+#week .row,#history .row{border-bottom:1px solid var(--line);padding-bottom:8px}
+#week label{display:flex;align-items:center;gap:6px;min-height:44px;white-space:nowrap}
+#week input{width:22px;height:22px;accent-color:#1677c8}
+#saveWeek,#ics,#csv{flex:1}
+#csv{width:100%;margin-top:6px}
+small{color:var(--mute)}
+header small{color:#dbeafe}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <small id="today"></small>
+  <div id="clock">--:--</div>
+  <div id="next"></div>
+</header>
+<section>
+  <h2>ลงเวลา <small>v3</small></h2>
+  <div class="row"><span>กะ</span><select id="block"></select></div>
+  <div class="row">
+    <button class="big" style="background:#12805c" data-type="in">➜ เข้างาน</button>
+    <button class="big" style="background:#c2540a" data-type="out">ออกงาน ➜</button>
+  </div>
+  <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+  <div id="status"></div>
+  <img id="preview" hidden alt="รูปที่บันทึก">
+  <button id="share" hidden>ส่งเข้า LINE</button>
+</section>
+
+<section>
+  <h2>ตารางกะรายสัปดาห์</h2>
+  <div class="row"><span>วันจันทร์ของสัปดาห์</span><input type="date" id="monday"></div>
+  <div id="week"></div>
+  <div class="row"><button id="saveWeek">บันทึกตาราง</button><button id="ics">สร้างแจ้งเตือน</button></div>
+  <small>ผลัด 3 ของวันใด เริ่มเที่ยงคืนท้ายวันนั้น</small>
+</section>
+
+<section>
+  <h2>ประวัติ</h2>
+  <div id="history"></div>
+  <button id="csv">ส่งออก CSV</button>
+</section>
+
+<script>
+const NAME = 'จักรพันธ์';
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const dmy = d => `${d.getDate()}/${d.getMonth()+1}/${(d.getFullYear()+543)%100}`;
+const at = (key, dayOffset, h) => { const [y,m,d] = key.split('-').map(Number); return new Date(y, m-1, d+dayOffset, h); };
+
+// ตารางสัปดาห์แรก อ่านจากรูป
+const SEED = {'2026-11-30':[2],'2026-12-01':[2,3],'2026-12-02':[3],'2026-12-03':[2],'2026-12-04':[2,3]};
+let schedule = SEED;
+try { schedule = JSON.parse(localStorage.getItem('schedule')) || SEED; } catch (e) {}
+
+// รวมผลัดของวันเดียวกันเป็นช่วงเดียว (สแกนเข้า 1 ออก 1)
+function blocks() {
+  return Object.keys(schedule).sort().filter(k => schedule[k].length).map(k => {
+    const s2 = schedule[k].includes(2), s3 = schedule[k].includes(3);
+    return {key:k, start: s2 ? at(k,0,16) : at(k,1,0), end: s3 ? at(k,1,9) : at(k,1,1),
+      label: `${dmy(at(k,0,0))} ผลัด ${schedule[k].join('+')}`};
+  });
+}
+// OT นับเฉพาะเลยเวลาเลิกกะ ปัดลงเป็นช่วงละ 30 นาที
+const otMinutes = (out, end) => Math.max(0, Math.floor((out - end) / 1800000) * 30);
+
+let records = [], db, lastFile, pendingType;
+const openDB = () => new Promise((ok, no) => {
+  const r = indexedDB.open('shift', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('rec', {keyPath:'id'});
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const tx = (mode, fn) => new Promise((ok, no) => {
+  const t = db.transaction('rec', mode), q = fn(t.objectStore('rec'));
+  t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error);
+});
+
+function guessBlock(type) {
+  const now = new Date(), list = blocks();
+  if (type === 'out') {
+    const open = list.filter(b => records.some(r => r.key === b.key && r.type === 'in')
+      && !records.some(r => r.key === b.key && r.type === 'out') && now - b.end < 12*3600000);
+    if (open.length) return open[open.length-1];
+  }
+  const f = type === 'out' ? 'end' : 'start';
+  return list.slice().sort((a,b) => Math.abs(now-a[f]) - Math.abs(now-b[f]))[0];
+}
+function fillBlocks() {
+  $('block').innerHTML = '<option value="">เลือกอัตโนมัติ</option>' +
+    blocks().slice(-14).map(b => `<option value="${b.key}">${b.label}</option>`).join('');
+}
+
+document.querySelectorAll('.big').forEach(btn => btn.onclick = () => {
+  pendingType = btn.dataset.type; $('camera').value = ''; $('camera').click();
+});
+
+$('camera').onchange = async () => {
+  const f = $('camera').files[0]; if (!f) return;
+  const time = new Date(), type = pendingType;
+  const b = blocks().find(x => x.key === $('block').value) || guessBlock(type);
+  if (!b) { $('status').textContent = 'ยังไม่มีตารางกะ กรุณาบันทึกตารางก่อน'; return; }
+  $('status').textContent = 'กำลังบันทึก...';
+  $('preview').hidden = $('share').hidden = true;
+  // ถ้าประมวลผลรูปไม่ได้ ยังส่งรูปต้นฉบับเข้า LINE ได้
+  lastFile = f; $('share').hidden = false;
+  let step = 'อ่านรูป';
+  try {
+    const img = new Image(); img.src = URL.createObjectURL(f); await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('เปิดไฟล์รูปไม่ได้')); });
+    const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = img.width*scale; c.height = img.height*scale;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
+    const text = `${NAME} ${type==='in'?'เข้างาน':'ออกงาน'} ${dmy(time)} ${hm(time)}`;
+    const size = Math.round(c.width/22);
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, c.height-size*2, c.width, size*2);
+    g.fillStyle = '#fff'; g.font = `${size}px sans-serif`; g.fillText(text, size/2, c.height-size*.7);
+    const photo = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .8));
+    if (!photo) throw new Error('สร้างรูปไม่ได้');
+    lastFile = new File([photo], `${ymd(time)}_${type}.jpg`, {type:'image/jpeg'});
+    $('preview').src = URL.createObjectURL(photo); $('preview').hidden = false;
+    step = 'บันทึกลงเครื่อง';
+    const ot = type === 'out' ? otMinutes(time, b.end) : 0;
+    // เก็บเป็น ArrayBuffer เพราะ iOS บางกรณีเก็บ Blob ลง IndexedDB ไม่ได้
+    const data = await new Response(photo).arrayBuffer();
+    if (!db) db = await openDB();
+    await tx('readwrite', s => s.put({id:time.getTime(), key:b.key, label:b.label, type, ot, photo:data}));
+    await load();
+    $('status').textContent = `บันทึกแล้ว: ${b.label}` + (ot ? ` (OT ${ot} นาที)` : '');
+    $('block').value = '';
+  } catch (e) { $('status').textContent = `ไม่สำเร็จที่ขั้น ${step}: ${e && e.name} ${e && e.message} (ยังกดส่งเข้า LINE ได้)`; }
+};
+
+async function shareFile(file) {
+  if (navigator.canShare && navigator.canShare({files:[file]})) {
+    try { await navigator.share({files:[file]}); }
+    catch (e) { if (e.name !== 'AbortError') $('status').textContent = 'แชร์ไม่สำเร็จ: ' + e.message; }
+  } else download(file);
+}
+function download(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+}
+$('share').onclick = () => shareFile(lastFile);
+
+async function load() {
+  records = await tx('readonly', s => s.getAll());
+  $('history').innerHTML = records.slice().reverse().slice(0,20).map(r => {
+    const t = new Date(r.id);
+    return `<div class="row"><span>${r.type==='in'?'เข้า':'ออก'} ${dmy(t)} ${hm(t)}<br><small>${r.label}${r.ot?' · OT '+r.ot+' นาที':''}</small></span>
+      <span><button data-send="${r.id}">ส่ง</button> <button data-del="${r.id}">ลบ</button></span></div>`;
+  }).join('') || '<small>ยังไม่มีข้อมูล</small>';
+}
+$('history').onclick = async e => {
+  const {send, del} = e.target.dataset;
+  if (send) { const r = records.find(x => x.id == send); shareFile(new File([r.photo], `${r.id}.jpg`, {type:'image/jpeg'})); }
+  if (del && confirm('ลบรายการนี้?')) { await tx('readwrite', s => s.delete(Number(del))); load(); }
+};
+$('csv').onclick = () => {
+  const rows = [['วันที่','เวลา','ประเภท','กะ','OT(นาที)']].concat(records.map(r => {
+    const t = new Date(r.id); return [ymd(t), hm(t), r.type==='in'?'เข้า':'ออก', r.label, r.ot];
+  }));
+  shareFile(new File(['\ufeff' + rows.map(r => r.join(',')).join('\n')], 'shift.csv', {type:'text/csv'}));
+};
+
+const DAYS = ['จ.','อ.','พ.','พฤ.','ศ.','ส.','อา.'];
+function showWeek() {
+  const m = $('monday').value; if (!m) return;
+  $('week').innerHTML = DAYS.map((n,i) => {
+    const k = ymd(at(m,i,0)), v = schedule[k] || [];
+    const box = s => `<label><input type="checkbox" data-key="${k}" value="${s}" ${v.includes(s)?'checked':''}> ผลัด ${s}</label>`;
+    return `<div class="row"><span style="width:90px">${n} ${dmy(at(k,0,0))}</span>${box(2)}${box(3)}</div>`;
+  }).join('');
+}
+$('monday').onchange = showWeek;
+function readWeek() {
+  const next = {...schedule};
+  document.querySelectorAll('#week input').forEach(x => next[x.dataset.key] = []);
+  document.querySelectorAll('#week input:checked').forEach(x => next[x.dataset.key].push(Number(x.value)));
+  return next;
+}
+$('saveWeek').onclick = () => {
+  schedule = readWeek(); fillBlocks(); tick();
+  try { localStorage.setItem('schedule', JSON.stringify(schedule)); alert('บันทึกตารางแล้ว'); }
+  catch (e) { alert('บันทึกลงเครื่องไม่ได้'); }
+};
+
+// ไฟล์ปฏิทิน: เตือนก่อนเข้าและก่อนออก 30 นาที
+function buildICS(list, now) {
+  const utc = d => d.toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const ev = (b, kind, t, title) => ['BEGIN:VEVENT',`UID:${b.key}-${kind}@shift`,`DTSTAMP:${utc(now)}`,
+    `DTSTART:${utc(t)}`,`DTEND:${utc(new Date(+t+600000))}`,`SUMMARY:${title} ${b.label}`,
+    'BEGIN:VALARM','TRIGGER:-PT30M','ACTION:DISPLAY',`DESCRIPTION:${title}`,'END:VALARM','END:VEVENT'];
+  return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//shift//TH',
+    ...list.flatMap(b => [...(b.start > now ? ev(b,'in',b.start,'สแกนเข้างาน') : []),
+                          ...(b.end > now ? ev(b,'out',b.end,'สแกนออกงาน') : [])]),
+    'END:VCALENDAR'].join('\r\n');
+}
+$('ics').onclick = () => {
+  const now = new Date(), keys = new Set([...document.querySelectorAll('#week input')].map(x => x.dataset.key));
+  const list = blocks().filter(b => keys.has(b.key) && b.end > now);
+  if (!list.length) return alert('ไม่มีกะที่จะถึงในสัปดาห์นี้ (บันทึกตารางก่อน)');
+  download(new File([buildICS(list, now)], 'shift.ics', {type:'text/calendar'}));
+};
+
+function tick() {
+  const now = new Date(), b = blocks().find(x => x.end > now);
+  $('clock').textContent = hm(now);
+  $('today').textContent = now.toLocaleDateString('th-TH', {weekday:'long', day:'numeric', month:'long', year:'numeric'});
+  $('next').textContent = b
+    ? `${b.start <= now ? 'กำลังอยู่ในกะ' : 'กะถัดไป'}: ${b.label} · ${hm(b.start)}–${hm(b.end)}${at(b.key,1,0).getTime() === b.start.getTime() ? ' (เริ่มเที่ยงคืนท้ายวัน)' : ''}`
+    : 'ยังไม่มีกะถัดไป กรุณาใส่ตารางสัปดาห์ใหม่';
+}
+tick(); setInterval(tick, 10000);
+
+const today = new Date();
+$('monday').value = ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay()+6)%7));
+showWeek(); fillBlocks();
+openDB().then(d => { db = d; return load(); })
+  .catch(() => $('status').textContent = 'เปิดที่เก็บข้อมูลไม่ได้ (อย่าใช้โหมดส่วนตัว)');
+</script>
+</body>
+</html>
